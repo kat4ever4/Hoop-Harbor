@@ -29,26 +29,57 @@ export async function getRecruit(id: string): Promise<Recruit | null> {
   const { data } = await supabase.from('recruits').select('*').eq('id', id).maybeSingle()
   return (data as Recruit | null) ?? null
 }
+export async function getRecruitStatus(
+  id: string
+): Promise<RecruitStatus | null> {
+  if (!UUID.test(id)) return null;
 
-export async function getRecruitStatus(id: string): Promise<RecruitStatus | null> {
-  if (!UUID.test(id)) return null
-  const supabase = await createClient()
+  const supabase = await createClient();
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('recruits')
     .select(`
       pipeline_stage,
       usna_offer_date,
       usna_offered_by_staff_id,
       pipeline_changed_by_staff_id,
-      other_offers:recruit_other_offers(id, school, date_learned, source, changed_by_staff_id),
-      visits:recruit_visits(id, visit_type, visit_date, status, changed_by_staff_id),
-      pipeline_history:recruit_pipeline_history(id, changed_at, staff_name_at_change, action).order('changed_at', { ascending: false }).limit(1)
+      other_offers:recruit_other_offers(
+        id, school, date_learned, source,
+        changed_by_staff_id
+      ),
+      visits:recruit_visits(
+        id, visit_type, visit_date, status,
+        changed_by_staff_id
+      ),
+      pipeline_history:recruit_pipeline_history(
+        id, changed_at, staff_name_at_change,
+        action, before_values, after_values
+      )
     `)
     .eq('id', id)
-    .maybeSingle()
+    .eq('pipeline_history.entity_type', 'pipeline')
+    .order('changed_at', {
+      referencedTable: 'pipeline_history',
+      ascending: false,
+    })
+    .maybeSingle();
 
-  return (data as RecruitStatus | null) ?? null
+  if (error || !data) {
+    console.error('Error fetching recruit status:', error);
+    return null;
+  }
+
+  // Only include actual stage changes, not USNA offer changes.
+  const stageHistory = (data.pipeline_history ?? []).filter(
+    (event) =>
+      event.before_values?.pipeline_stage !==
+      event.after_values?.pipeline_stage
+  );
+
+  return {
+    ...data,
+    pipeline_history: stageHistory,
+  } as RecruitStatus;
 }
 
 export async function getStaffOptions(): Promise<StaffOption[]> {
